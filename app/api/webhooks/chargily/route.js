@@ -2,9 +2,29 @@ import { NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { supabaseAdmin } from '../../../../lib/supabaseServer';
 import { verifySignature } from '../../../../lib/chargily';
-import { sendPaymentFailedEmail } from '../../../../lib/email';
+import { sendPaymentFailedEmail, sendOwnerAlertEmail } from '../../../../lib/email';
 import { makeDeliverer } from '../../../../lib/deliveryServer';
 import { checkAmount, isDuplicateEventError } from '../../../../lib/payment';
+
+// تنبيه صاحبة المتجر عند أي تعثر بعد الدفع. فشل التنبيه نفسه لا يكسر
+// منطق الرد على Chargily أبدًا — يُسجَّل فقط.
+async function alertOwner(order, reason) {
+  try {
+    const sent = await sendOwnerAlertEmail(order, reason);
+    if (sent?.skipped || sent?.error) {
+      console.error('OWNER ALERT NOT SENT:', {
+        orderId: order?.id,
+        skipped: !!sent?.skipped,
+        message: sent?.error?.message || null,
+      });
+    }
+  } catch (error) {
+    console.error('OWNER ALERT EXCEPTION:', {
+      orderId: order?.id,
+      message: error?.message,
+    });
+  }
+}
 
 export async function POST(req) {
   const secret = process.env.CHARGILY_SECRET_KEY;
@@ -43,10 +63,24 @@ export async function POST(req) {
   });
 
   const admin = supabaseAdmin();
+  const checkout = event?.data;
+  const orderId = checkout?.metadata?.order_id;
 
-  // Prevent duplicate webhook processing.
+  // Prevent duplicate webhook processing. عند فشل التسليم نحذف صف الحدث
+  // ونرد 500 حتى يعيد Chargily الإرسال فيُعالج الحدث نفسه من جديد.
   const eventId =
     event?.id || `${event?.data?.id || 'unknown'}:${event?.type || 'unknown'}`;
+
+  const deleteEvent = async () => {
+    const { error } = await admin.from('webhook_events').delete().eq('id', eventId);
+    if (error) {
+      console.error('webhook_events delete failed:', {
+        eventId,
+        message: error.message,
+        code: error.code,
+      });
+    }
+  };
 
   const { error: duplicateError } = await admin
     .from('webhook_events')
@@ -59,6 +93,18 @@ export async function POST(req) {
   if (duplicateError) {
     if (isDuplicateEventError(duplicateError)) {
       console.log('Duplicate webhook ignored:', eventId);
+      // إن كان الحدث المكرر دفعة ناجحة وطلبها ما يزال Paid دون تسليم
+      // (انهيار سابق بين التسجيل والمعالجة)، ننبّه صاحبة المتجر بدل الصمت.
+      if (event?.type === 'checkout.paid' && orderId) {
+        const { data: stuck } = await admin
+          .from('orders')
+          .select('*')
+          .eq('id', orderId)
+          .maybeSingle();
+        if (stuck && stuck.status === 'Paid') {
+          await alertOwner(stuck, 'duplicate_paid_event_order_still_paid_not_delivered');
+        }
+      }
       return NextResponse.json({ ok: true, duplicate: true });
     }
     console.error('webhook_events insert failed (NOT a duplicate):', {
@@ -71,9 +117,6 @@ export async function POST(req) {
       { status: 500 }
     );
   }
-
-  const checkout = event?.data;
-  const orderId = checkout?.metadata?.order_id;
 
   if (!orderId) {
     console.error('Webhook missing order_id');
@@ -94,7 +137,7 @@ export async function POST(req) {
       message: orderError.message,
       code: orderError.code,
     });
-    await admin.from('webhook_events').delete().eq('id', eventId);
+    await deleteEvent();
     return NextResponse.json(
       { ok: false, error: 'order_lookup_failed' },
       { status: 500 }
@@ -108,8 +151,9 @@ export async function POST(req) {
 
   console.log('ORDER FOUND:', { orderId: order.id, status: order.status });
 
-  if (['Paid', 'Delivered', 'Failed', 'Cancelled'].includes(order.status)) {
-    return NextResponse.json({ ok: true, already: order.status });
+  // Delivered نهائية: أي حدث لاحق (مكرر أو متأخر) يُتجاهل دون بريد جديد.
+  if (order.status === 'Delivered') {
+    return NextResponse.json({ ok: true, already: 'Delivered' });
   }
 
   // ---- Successful payment ----
@@ -123,10 +167,18 @@ export async function POST(req) {
         expected: amountCheck.expected ?? null,
         paid: amountCheck.paid ?? null,
       });
-      await admin
+      const { error: flagError } = await admin
         .from('orders')
         .update({ payment_flag: amountCheck.reason })
         .eq('id', orderId);
+      if (flagError) {
+        console.error('payment_flag write failed:', {
+          orderId,
+          message: flagError.message,
+          code: flagError.code,
+        });
+      }
+      await alertOwner(order, `amount_mismatch_hold:${amountCheck.reason}`);
       return NextResponse.json({ ok: true, held: amountCheck.reason });
     }
 
@@ -134,93 +186,100 @@ export async function POST(req) {
       console.warn('Chargily event has no amount - proceeding (signature verified):', { orderId });
     }
 
-    const downloadToken = crypto.randomUUID();
+    // نحتفظ برمز التحميل الموجود عند إعادة المعالجة حتى تبقى الروابط
+    // المرسلة سابقًا صالحة.
+    const downloadToken = order.download_token || crypto.randomUUID();
 
-    // Mark Paid first, atomically (only if still Pending).
-    const { data: updatedRows, error: paidError } = await admin
-      .from('orders')
-      .update({
-        status: 'Paid',
-        payment_ref: checkout?.id || null,
-        download_token: downloadToken,
-        updated_at: new Date().toISOString(),
-      })
-      .eq('id', orderId)
-      .eq('status', 'Pending')
-      .select('id');
+    if (order.status !== 'Paid') {
+      // الدفعة الناجحة تتغلب على Failed/Cancelled المتأخرة: المال وصل فعلاً.
+      const { data: updatedRows, error: paidError } = await admin
+        .from('orders')
+        .update({
+          status: 'Paid',
+          payment_ref: checkout?.id || null,
+          download_token: downloadToken,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', orderId)
+        .in('status', ['Pending', 'Failed', 'Cancelled'])
+        .select('id');
 
-    if (paidError) {
-      console.error('Failed to update order to Paid:', {
-        message: paidError.message,
-        code: paidError.code,
-      });
-      await admin.from('webhook_events').delete().eq('id', eventId);
-      return NextResponse.json(
-        { ok: false, error: 'order_update_failed' },
-        { status: 500 }
-      );
-    }
+      if (paidError) {
+        console.error('Failed to update order to Paid:', {
+          message: paidError.message,
+          code: paidError.code,
+        });
+        await alertOwner(order, `paid_status_update_failed:${paidError.message || paidError.code || 'unknown'}`);
+        await deleteEvent();
+        return NextResponse.json(
+          { ok: false, error: 'order_update_failed' },
+          { status: 500 }
+        );
+      }
 
-    if (!updatedRows || updatedRows.length === 0) {
-      console.log('Order no longer Pending, skipping:', orderId);
-      return NextResponse.json({ ok: true, already: 'processed' });
+      if (!updatedRows || updatedRows.length === 0) {
+        // معالجة متوازية سبقتنا؛ نتيجتها هي الحاسمة.
+        console.log('Order no longer transitionable, skipping:', orderId);
+        return NextResponse.json({ ok: true, already: 'processed' });
+      }
+    } else if (!order.download_token) {
+      const { error: tokenError } = await admin
+        .from('orders')
+        .update({ download_token: downloadToken, updated_at: new Date().toISOString() })
+        .eq('id', orderId)
+        .eq('status', 'Paid')
+        .is('download_token', null);
+      if (tokenError) {
+        console.error('Failed to set download token:', {
+          message: tokenError.message,
+          code: tokenError.code,
+        });
+        await alertOwner(order, `download_token_update_failed:${tokenError.message || tokenError.code || 'unknown'}`);
+        await deleteEvent();
+        return NextResponse.json(
+          { ok: false, error: 'order_update_failed' },
+          { status: 500 }
+        );
+      }
     }
 
     console.log('WEBHOOK PAYMENT PROCESSED:', { orderId });
 
-    // Delivery: failure must leave the order Paid, never Pending.
-    let delivered = false;
+    // التسليم: الفشل يبقي الطلب Paid (لا Pending أبدًا) ويرد 500 بعد حذف
+    // صف الحدث حتى يعيد Chargily المحاولة، مع تنبيه فوري لصاحبة المتجر.
+    // إعادة المحاولة ترسل بريد التحميل كاملاً من جديد (حتى في التسليم
+    // الجزئي) — أبسط وأضمن من تتبع كل منتج على حدة.
+    let result = null;
     try {
       const freshOrder = {
         ...order,
         status: 'Paid',
-        payment_ref: checkout?.id || null,
+        payment_ref: checkout?.id || order.payment_ref || null,
         download_token: downloadToken,
       };
-      const result = await makeDeliverer(admin)(freshOrder);
-      delivered = !!result?.complete;
+      result = await makeDeliverer(admin)(freshOrder);
     } catch (error) {
-      console.error('DELIVERY FAILED:', { orderId, message: error?.message });
+      console.error('DELIVERY EXCEPTION:', { orderId, message: error?.message });
+      result = { complete: false, reason: `delivery_exception:${error?.message || 'unknown'}` };
     }
 
-    
-  if (delivered) {
-    const { data: deliveredRows, error: deliveredError } = await admin
-      .from('orders')
-      .update({
-        status: 'Delivered',
-        updated_at: new Date().toISOString(),
-      })
-      .eq('id', orderId)
-      .eq('status', 'Paid')
-      .select('id');
+    const delivered = !!result?.complete;
 
-    if (deliveredError || !deliveredRows || deliveredRows.length === 0) {
-      delivered = false;
-      console.error('Failed to confirm Delivered:', {
-        orderId,
-        message: deliveredError?.message || 'Order status was not updated',
-      });
-    } else {
+    if (delivered) {
       const deliveredAt = Date.now();
-
       const followups = [
         {
           order_id: orderId,
           customer_email: order.customer_email,
           sequence_step: 1,
-          scheduled_at: new Date(
-            deliveredAt + 24 * 60 * 60 * 1000
-          ).toISOString(),
+          scheduled_at: new Date(deliveredAt + 24 * 60 * 60 * 1000).toISOString(),
           status: 'pending',
         },
         {
           order_id: orderId,
           customer_email: order.customer_email,
           sequence_step: 2,
-          scheduled_at: new Date(
-            deliveredAt + 3 * 24 * 60 * 60 * 1000
-          ).toISOString(),
+          scheduled_at: new Date(deliveredAt + 3 * 24 * 60 * 60 * 1000).toISOString(),
           status: 'pending',
         },
       ];
@@ -242,11 +301,12 @@ export async function POST(req) {
       }
 
       console.log('DELIVERY SUCCESS:', { orderId });
+    } else {
+      console.error('DELIVERY FAILED: order stays Paid, asking Chargily to retry', {
+        orderId,
+        reason: result?.reason || null,
+      });
     }
-  } else {
-    console.error('DELIVERY FAILED: order stays Paid for resend', { orderId });
-          }
-    
 
     const { error: customerError } = await admin
       .from('customers')
@@ -261,44 +321,74 @@ export async function POST(req) {
       });
     }
 
-    return NextResponse.json({
-      ok: true,
-      status: delivered ? 'Delivered' : 'Paid',
-    });
-  }
-
-  // ---- Failed payment ----
-  if (event.type === 'checkout.failed') {
-    await admin
-      .from('orders')
-      .update({
-        status: 'Failed',
-        payment_ref: checkout?.id || null,
-        updated_at: new Date().toISOString(),
-      })
-      .eq('id', orderId);
-
-    try {
-      await sendPaymentFailedEmail(order);
-    } catch (error) {
-      console.error('Failed payment email error:', { message: error?.message });
+    if (!delivered) {
+      await alertOwner(
+        { ...order, status: 'Paid' },
+        result?.reason || 'delivery_failed'
+      );
+      await deleteEvent();
+      return NextResponse.json(
+        { ok: false, error: 'delivery_failed', status: 'Paid' },
+        { status: 500 }
+      );
     }
-    return NextResponse.json({ ok: true, status: 'Failed' });
+
+    return NextResponse.json({ ok: true, status: 'Delivered' });
   }
 
-  // ---- Cancelled / expired ----
-  if (event.type === 'checkout.canceled' || event.type === 'checkout.expired') {
-    await admin
+  // ---- Failed / cancelled / expired ----
+  // لا تلمس إلا طلبًا Pending: حدث متأخر من جلسة دفع ثانية لا يلغي طلبًا
+  // مدفوعًا أو فاشلاً أصلاً.
+  if (
+    event.type === 'checkout.failed' ||
+    event.type === 'checkout.canceled' ||
+    event.type === 'checkout.expired'
+  ) {
+    const nextStatus = event.type === 'checkout.failed' ? 'Failed' : 'Cancelled';
+
+    if (order.status !== 'Pending') {
+      console.log('Late non-paid event ignored:', {
+        orderId,
+        status: order.status,
+        type: event.type,
+      });
+      return NextResponse.json({ ok: true, already: order.status });
+    }
+
+    const { data: rows, error: updateError } = await admin
       .from('orders')
       .update({
-        status: 'Cancelled',
+        status: nextStatus,
         payment_ref: checkout?.id || null,
         updated_at: new Date().toISOString(),
       })
-      .eq('id', orderId);
-    return NextResponse.json({ ok: true, status: 'Cancelled' });
+      .eq('id', orderId)
+      .eq('status', 'Pending')
+      .select('id');
+
+    if (updateError) {
+      console.error('Failed to update order status:', {
+        orderId,
+        message: updateError.message,
+        code: updateError.code,
+      });
+      await deleteEvent();
+      return NextResponse.json(
+        { ok: false, error: 'order_update_failed' },
+        { status: 500 }
+      );
+    }
+
+    if (rows && rows.length > 0 && nextStatus === 'Failed') {
+      try {
+        await sendPaymentFailedEmail(order);
+      } catch (error) {
+        console.error('Failed payment email error:', { message: error?.message });
+      }
+    }
+    return NextResponse.json({ ok: true, status: nextStatus });
   }
 
   console.log('Unhandled Chargily event:', event.type);
   return NextResponse.json({ ok: true, ignored: event.type });
-        }
+}

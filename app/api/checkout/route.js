@@ -48,13 +48,20 @@ export async function POST(req) {
       locale: 'ar',
       metadata: { order_id: order.id },
     });
-const verifiedCheckout = await client.getCheckout(checkout.id);
-
-console.log('CHARGILY CHECKOUT STATUS:', {
-  id: checkout.id,
-  status: verifiedCheckout?.status ?? 'unknown',
-});
-    await admin.from('orders').update({ payment_ref: checkout.id }).eq('id', order.id);
+    // لا استدعاء إضافي بعد الإنشاء: فشله كان يحوّل جلسة دفع صالحة إلى
+    // خطأ 502 يمنع الزبونة من الدفع. حفظ payment_ref مرجعي فقط —
+    // الربط الحقيقي بالطلب عبر metadata.order_id في الـ webhook.
+    const { error: refError } = await admin
+      .from('orders')
+      .update({ payment_ref: checkout.id })
+      .eq('id', order.id);
+    if (refError) {
+      console.error('payment_ref save failed (checkout still valid):', {
+        orderId: order.id,
+        message: refError.message,
+        code: refError.code,
+      });
+    }
 
     return NextResponse.json({ checkout_url: checkout.checkout_url });
   } catch (e) {

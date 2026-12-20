@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { supabaseAdmin } from '../../../lib/supabaseServer';
+import { sendOrderConfirmationEmail } from '../../../lib/email';
 
 // ينشئ الطلب من جهة الخادم فقط.
 // السعر الحقيقي يُقرأ من قاعدة البيانات ولا نعتمد على بيانات المتصفح.
@@ -112,6 +113,29 @@ export async function POST(req) {
       },
       { status: 500 }
     );
+  }
+
+  // بريد تأكيد يحمل رقم الطلب لاسترجاع التحميل لاحقًا (/recover).
+  // فشله لا يفشل إنشاء الطلب أبدًا — يُسجَّل ويستمر الدفع.
+  try {
+    const sent = await sendOrderConfirmationEmail({
+      id: order.id,
+      customer_email: cleanEmail,
+      customer_name: cleanName,
+      total,
+    });
+    if (sent?.skipped || sent?.error) {
+      console.error('Order confirmation email not sent:', {
+        orderId: order.id,
+        skipped: !!sent?.skipped,
+        message: sent?.error?.message || null,
+      });
+    }
+  } catch (error) {
+    console.error('Order confirmation email exception:', {
+      orderId: order.id,
+      message: error?.message,
+    });
   }
 
   return NextResponse.json({

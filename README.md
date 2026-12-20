@@ -12,11 +12,12 @@ Environment Variables، وليس في الكود أبدًا.
 | `NEXT_PUBLIC_SUPABASE_URL` | Supabase → Settings → API | عام |
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Supabase → Settings → API | عام |
 | `SUPABASE_SERVICE_ROLE_KEY` | Supabase → Settings → API | **سرّي — خادم فقط** |
-| `NEXT_PUBLIC_SITE_URL` | رابط Vercel بعد أول نشر، ثم نطاقك لاحقًا | يجب أن يكون حقيقيًا وليس localhost |
+| `NEXT_PUBLIC_SITE_URL` | نطاق المتجر الحقيقي | في الإنتاج: `https://crayonplanetdz.xyz` تمامًا، وإلا لم يصل webhook الدفع |
 | `CHARGILY_SECRET_KEY` | لوحة Chargily → API Keys (Test ثم Live) | **سرّي — خادم فقط** |
 | `CHARGILY_MODE` | `test` أو `live` | غيّرها يدويًا عند الانتقال للإنتاج |
 | `RESEND_API_KEY` | حساب Resend → API Keys | **سرّي — خادم فقط** |
-| | `RESEND_FROM_EMAIL` | بريد المرسل بعد التحقق من نطاقك في Resend | `CRAYON PLANET <orders@crayonplanetdz.xyz>` |
+| `RESEND_FROM_EMAIL` | بريد المرسل بعد التحقق من نطاقك في Resend | `CRAYON PLANET <orders@crayonplanetdz.xyz>` |
+| `OWNER_ALERT_EMAIL` | بريد تنبيهات تعثر التسليم (اختياري) | الافتراضي `crayonplanet9@gmail.com` |
 
 لا تُدخل أي مفتاح سرّي في هذه المحادثة أبدًا — ضعها مباشرة في Vercel.
 

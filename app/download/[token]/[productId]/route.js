@@ -21,7 +21,7 @@ export async function GET(_req, { params }) {
   const admin = supabaseAdmin();
   const { data: order, error } = await admin
     .from('orders')
-    .select('id, status, items, last_delivery_at, delivered_at')
+    .select('id, status, items, last_delivery_at, delivered_at, updated_at')
     .eq('download_token', token)
     .maybeSingle();
 
@@ -33,9 +33,11 @@ export async function GET(_req, { params }) {
   );
   if (!owns) return notFound();
 
-  const base = order.last_delivery_at || order.delivered_at;
+  // نافذة 48 ساعة من آخر تسليم، مع بدائل عند غياب التوقيت: لا نعاقب
+  // زبونة دفعت وتحققت ملكيتها برابط ميت بسبب عمود توقيت فارغ.
+  const base = order.last_delivery_at || order.delivered_at || order.updated_at;
   const t = base ? new Date(base).getTime() : NaN;
-  if (!Number.isFinite(t) || Date.now() - t > WINDOW_MS) return notFound();
+  if (Number.isFinite(t) && Date.now() - t > WINDOW_MS) return notFound();
 
   const { data: product } = await admin
     .from('products')
