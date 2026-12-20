@@ -31,10 +31,18 @@ export default function CartPage() {
             </div>
           ))}
           <h3 className="my-3">الإجمالي: {fmt(total)}</h3>
-          <Link href="/checkout" className="btn btn-yellow">متابعة إلى إتمام الطلب</Link>
+          <div className="flex flex-wrap gap-2">
+            <Link href="/checkout" className="btn btn-yellow">متابعة إلى إتمام الطلب</Link>
+            <Link href="/shop" className="btn btn-ghost">متابعة التسوّق</Link>
+          </div>
         </div>
       ) : (
-        <Empty title="السلة فارغة" sub="أضف منتجًا من المتجر للبدء." />
+        <>
+          <Empty title="السلة فارغة" sub="لم تضيفي أي منتج بعد." />
+          <div className="text-center mt-4">
+            <Link href="/shop" className="btn btn-yellow inline-block">تصفّحي المتجر</Link>
+          </div>
+        </>
       )}
     </div>
   );

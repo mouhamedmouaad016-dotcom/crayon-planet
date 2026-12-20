@@ -1,13 +1,15 @@
 'use client';
 import { useEffect, useState } from 'react';
+import Link from 'next/link';
 import { supabaseBrowser } from '../../lib/supabaseClient';
 import { useCart } from '../../lib/cart';
 import { fmt } from '../../components/ProductCard';
 import Empty from '../../components/Empty';
 
 export default function Checkout() {
-  const { ids, clear } = useCart();
+  const { ids, remove, clear } = useCart();
   const [items, setItems] = useState([]);
+  const [loaded, setLoaded] = useState(false);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [error, setError] = useState('');
@@ -17,12 +19,21 @@ export default function Checkout() {
   // حسابه بالكامل من جهة الخادم في /api/orders، فتعديل الصفحة من أدوات
   // المطوّر هنا لا يغيّر شيئًا في المبلغ الذي يُدفع فعليًا.
   useEffect(() => {
-    if (!ids.length) { setItems([]); return; }
+    if (!ids.length) { setItems([]); setLoaded(true); return; }
     supabaseBrowser().from('products').select('*').in('id', ids).eq('published', true)
-      .then(({ data }) => setItems(data || []));
+      .then(({ data }) => { setItems(data || []); setLoaded(true); });
   }, [ids]);
 
-  if (!items.length) return <div className="py-6"><Empty title="السلة فارغة" sub="أضف منتجًا من المتجر أولًا." /></div>;
+  if (ids.length && !loaded) return <div className="py-6"><p className="text-gray-400">جارٍ تحميل سلتك…</p></div>;
+
+  if (!items.length) return (
+    <div className="py-6">
+      <Empty title="السلة فارغة" sub="لم تضيفي أي منتج بعد." />
+      <div className="text-center mt-4">
+        <Link href="/shop" className="btn btn-yellow inline-block">تصفّحي المتجر</Link>
+      </div>
+    </div>
+  );
 
   const total = items.reduce((s, p) => s + Number(p.price), 0);
 
@@ -98,18 +109,29 @@ export default function Checkout() {
       <h2 className="mb-3">إتمام الطلب</h2>
       <form onSubmit={submit} className="border-2 border-brand-line rounded-2xl p-4">
         {items.map((p) => (
-          <div key={p.id} className="flex justify-between py-1">
-            <b>{p.name}</b><span>{fmt(p.price)}</span>
+          <div key={p.id} className="flex items-center gap-3 py-2 border-b border-brand-line last:border-0">
+            <div className="flex-1">
+              <b>{p.name}</b>
+              <div className="text-brand-blue font-bold">{fmt(p.price)}</div>
+            </div>
+            <button type="button" className="btn btn-ghost" onClick={() => remove(p.id)}>حذف</button>
           </div>
         ))}
         <h3 className="my-3">الإجمالي: {fmt(total)}</h3>
+        {total <= 0 && (
+          <p className="bg-brand-soft rounded-xl p-3 text-sm">
+            🎁 سلتك فيها منتجات مجانية فقط، وهي تُحمَّل مباشرة من صفحتها دون دفع.
+            احذفيها من هنا ثم حمّليها من صفحة كل منتج، أو أضيفي منتجًا مدفوعًا للمتابعة.
+          </p>
+        )}
         <label className="label">الاسم</label>
         <input className="field" value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" />
         <label className="label">البريد الإلكتروني لاستلام المنتج</label>
         <input className="field" type="email" required value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" />
         {error && <p className="text-red-600 text-sm mt-2">{error}</p>}
         <div className="flex flex-wrap gap-2 mt-4">
-          <button className="btn btn-yellow" disabled={busy}>{busy ? 'جارٍ التحويل إلى الدفع…' : 'الدفع الآن عبر CIB / الذهبية'}</button>
+          <button className="btn btn-yellow" disabled={busy || total <= 0}>{busy ? 'جارٍ التحويل إلى الدفع…' : 'الدفع الآن عبر CIB / الذهبية'}</button>
+          <Link href="/shop" className="btn btn-ghost">متابعة التسوّق</Link>
         </div>
         <p className="text-xs text-gray-500 mt-3">
           سيتم تحويلك إلى صفحة الدفع الرسمية لدى Chargily. لا نطّلع على بيانات بطاقتك ولا نخزّنها.

@@ -14,7 +14,7 @@ export const metadata = {
     default: 'CRAYON PLANET | منتجات تعليمية وإبداعية للأطفال',
     template: '%s | CRAYON PLANET',
   },
-  description: 'كراسات تعليمية، تلوين، بطاقات، قصص وموارد رقمية للطباعة للأطفال والعائلة - تحميل فوري.',
+  description: 'كراسات تعليمية، تلوين، بطاقات، قصص وموارد رقمية للطباعة للأطفال والعائلة، تصلك إلى بريدك بعد تأكيد الدفع.',
   alternates: { canonical: '/' },
   openGraph: {
     type: 'website',

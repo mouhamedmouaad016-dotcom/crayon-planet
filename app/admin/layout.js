@@ -4,6 +4,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import { supabaseBrowser } from '../../lib/supabaseClient';
 
 const TABS = [
+  ['/admin/stats', '📊 الإحصائيات'],
   ['/admin/products', 'المنتجات'],
   ['/admin/categories', 'التصنيفات'],
   ['/admin/orders', 'الطلبات'],

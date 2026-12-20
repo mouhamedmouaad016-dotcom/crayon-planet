@@ -52,6 +52,13 @@ export default function ProductCard({ p }) {
             </s>
           )}
         </div>
+
+        <Link
+          href={`/product/${p.id}`}
+          className={`btn mt-auto text-center ${Number(p.price) > 0 ? 'btn-yellow' : 'btn-pink'}`}
+        >
+          {Number(p.price) > 0 ? 'عرض المنتج' : '🎁 حمّلي مجاناً'}
+        </Link>
       </div>
     </div>
   );

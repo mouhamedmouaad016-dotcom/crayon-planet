@@ -5,6 +5,7 @@ import { fmt } from '../../../components/ProductCard';
 import ProductCard from '../../../components/ProductCard';
 import BuyButtons from './BuyButtons';
 import { cleanText } from '../../../lib/text';
+import LinkifiedText from '../../../components/LinkifiedText';
 import ReviewForm from './ReviewForm';
 import AdminProductActions from './AdminProductActions';
 
@@ -103,7 +104,7 @@ export default async function ProductPage({ params }) {
             {fmt(p.price)}
             {p.compare_at_price > p.price && <s className="text-gray-400 text-base font-normal ms-2">{fmt(p.compare_at_price)}</s>}
           </div>
-          <p className="whitespace-pre-line my-3">{cleanText(p.description)}</p>
+          <LinkifiedText text={cleanText(p.description)} className="whitespace-pre-line my-3" />
           <table className="w-full text-sm mb-4">
             <tbody>
               <tr className="border-b border-brand-line">
@@ -122,9 +123,25 @@ export default async function ProductPage({ params }) {
             </tbody>
           </table>
           <BuyButtons product={p} />
-          <div className="bg-brand-soft rounded-xl p-3 text-sm mt-3">
-            🔒 منتج رقمي: يُسلَّم عبر رابط تحميل يصل إلى بريدك الإلكتروني تلقائيًا بعد تأكيد الدفع مباشرة.
-          </div>
+          {Number(p.price) > 0 ? (
+            <>
+              <p className="text-sm text-gray-500 mt-2">
+                🔒 دفع آمن بالبطاقة الذهبية أو CIB عبر Chargily، دون أن نطّلع على بيانات بطاقتك.
+                عندك سؤال قبل الشراء؟{' '}
+                <Link href="/faq" className="text-brand-blue font-bold underline">الأسئلة الشائعة</Link>
+                {' '}أو{' '}
+                <Link href="/contact" className="text-brand-blue font-bold underline">تواصلي معنا</Link>
+              </p>
+              <div className="bg-brand-soft rounded-xl p-3 text-sm mt-3">
+                📥 منتج رقمي يصلك إلى بريدك الإلكتروني بعد تأكيد الدفع: ملفات التحميل تُرسل تلقائيًا،
+                وبعض المنتجات (مثل التطبيقات) تُسلَّم بعد تأكيد لقطة الإيصال كما هو موضّح في وصفها أعلاه.
+              </div>
+            </>
+          ) : (
+            <div className="bg-brand-soft rounded-xl p-3 text-sm mt-3">
+              🎁 هدية مجانية: حمّليها مباشرة من الزر أعلاه، دون دفع ودون إتمام طلب.
+            </div>
+          )}
           {isAdmin && <AdminProductActions product={p} />}
         </div>
       </div>
