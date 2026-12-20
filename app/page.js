@@ -5,13 +5,25 @@ import Empty from '../components/Empty';
 
 export const revalidate = 0;
 
+// تطبيقات الأبطال الثلاثة في صدارة الواجهة: الأم تدخل من أجلها من الترويج
+// فتراها أولاً، ثم تكتشف باقي المنتجات وهي تتصفح.
+const TRILOGY_IDS = [
+  'ba873967-cf05-44ac-a13a-354f214e584d', // بطل التميّز
+  'fc0a6fea-5d3f-4c95-87a3-373ed9bca219', // بطل اللغات
+  '83af88dd-8463-45f6-857f-00e6d22368f3', // بطل الإبداع
+];
+
 export default async function Home() {
   const supabase = supabaseServer();
-  const [{ data: products }, { data: categories }, { data: featured }] = await Promise.all([
+  const [{ data: products }, { data: categories }, { data: featured }, { data: trilogyRaw }] = await Promise.all([
     supabase.from('products').select('*, categories(name)').eq('published', true).order('created_at', { ascending: false }).limit(8),
     supabase.from('categories').select('*').order('sort'),
     supabase.from('products').select('*, categories(name)').eq('published', true).eq('featured', true).limit(4),
-  ]);const { data: { user } } = await supabase.auth.getUser();
+    supabase.from('products').select('*, categories(name)').eq('published', true).in('id', TRILOGY_IDS),
+  ]);
+  const trilogy = TRILOGY_IDS
+    .map((id) => (trilogyRaw || []).find((p) => p.id === id))
+    .filter(Boolean);const { data: { user } } = await supabase.auth.getUser();
 
 let isAdmin = false;
 
@@ -26,8 +38,10 @@ isAdmin = !!admin;
 
 // نستبعد من "أحدث المنتجات" أي منتج ظهر أصلًا في "المنتجات المميزة"، حتى لا
 // يتكرر نفس المنتج في قسمين معًا (يظهر بوضوح عند وجود منتج واحد أو قليل).
-const featuredIds = new Set((featured || []).map((f) => f.id));
-const latestOnly = (products || []).filter((p) => !featuredIds.has(p.id));
+const trilogyIds = new Set(trilogy.map((p) => p.id));
+const featuredOnly = (featured || []).filter((p) => !trilogyIds.has(p.id));
+const featuredIds = new Set(featuredOnly.map((f) => f.id));
+const latestOnly = (products || []).filter((p) => !featuredIds.has(p.id) && !trilogyIds.has(p.id));
 
   return (
     <div className="py-6">
@@ -50,11 +64,21 @@ const latestOnly = (products || []).filter((p) => !featuredIds.has(p.id));
         <div className="bg-brand-soft rounded-2xl p-4">💡<br />محتوى هادف</div>
       </section>
 
-      {featured?.length > 0 && (
+      {trilogy.length > 0 && (
+        <section className="mt-10">
+          <h2 className="mb-1">⭐ تطبيقات الأبطال الثلاثة</h2>
+          <p className="mb-3 text-sm opacity-80">جرّبي النسخة التجريبية المجانية داخل كل تطبيق أولاً، ثم افتحي النسخة الكاملة لطفلك.</p>
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+            {trilogy.map((p) => <ProductCard key={p.id} p={p} />)}
+          </div>
+        </section>
+      )}
+
+      {featuredOnly.length > 0 && (
         <section className="mt-10">
           <h2 className="mb-3">المنتجات المميزة</h2>
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
-            {featured.map((p) => <ProductCard key={p.id} p={p} />)}
+            {featuredOnly.map((p) => <ProductCard key={p.id} p={p} />)}
           </div>
         </section>
       )}
