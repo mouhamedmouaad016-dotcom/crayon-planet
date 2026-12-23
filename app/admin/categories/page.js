@@ -9,6 +9,8 @@ function slugify(s) {
 export default function AdminCategories() {
   const [cats, setCats] = useState([]);
   const [name, setName] = useState('');
+  const [confirmId, setConfirmId] = useState(null);
+  const [msg, setMsg] = useState('');
 
   async function load() {
     const { data } = await supabaseBrowser().from('categories').select('*').order('sort');
@@ -33,9 +35,10 @@ export default function AdminCategories() {
 
   async function remove(c) {
     const { count } = await supabaseBrowser().from('products').select('id', { count: 'exact', head: true }).eq('category_id', c.id);
-    if (count > 0) { alert('لا يمكن حذف تصنيف يحتوي منتجات.'); return; }
-    if (!confirm('حذف التصنيف؟')) return;
+    if (count > 0) { setMsg(`لا يمكن حذف «${c.name}» لأنه يحتوي ${count} منتجاً.`); setConfirmId(null); return; }
+    if (confirmId !== c.id) { setConfirmId(c.id); setMsg(`اضغطي «تأكيد الحذف» لحذف «${c.name}» نهائياً.`); return; }
     await supabaseBrowser().from('categories').delete().eq('id', c.id);
+    setConfirmId(null); setMsg(`حُذف «${c.name}».`);
     load();
   }
 
@@ -45,11 +48,12 @@ export default function AdminCategories() {
         <input className="field" placeholder="اسم تصنيف جديد" value={name} onChange={(e) => setName(e.target.value)} />
         <button className="btn btn-yellow">إضافة</button>
       </form>
+      {msg && <p className="mb-3 font-bold">{msg}</p>}
       {cats.map((c) => (
         <div key={c.id} className="flex items-center gap-2 py-2 border-b border-brand-line">
           <b className="flex-1">{c.name}</b>
           <button className="btn btn-ghost" onClick={() => rename(c)}>تسمية</button>
-          <button className="btn btn-pink" onClick={() => remove(c)}>حذف</button>
+          <button className="btn btn-pink" onClick={() => remove(c)}>{confirmId === c.id ? 'تأكيد الحذف' : 'حذف'}</button>
         </div>
       ))}
     </div>
