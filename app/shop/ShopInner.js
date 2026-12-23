@@ -42,7 +42,7 @@ export default function ShopInner() {
         <input className="field col-span-2" type="search" placeholder="ابحث عن منتج" value={q} onChange={(e) => setQ(e.target.value)} />
         <select className="field" value={cat} onChange={(e) => setCat(e.target.value)}>
           <option value="">كل التصنيفات</option>
-          {cats.map((c) => <option key={c.id} value={c.slug}>{c.name}</option>)}
+          {cats.filter((c) => (all || []).some((p) => p.categories?.slug === c.slug)).map((c) => <option key={c.id} value={c.slug}>{c.name}</option>)}
         </select>
         <select className="field" value={age} onChange={(e) => setAge(e.target.value)}>
           <option value="">كل الأعمار</option>
@@ -58,9 +58,45 @@ export default function ShopInner() {
       {all === null ? (
         <p className="text-gray-400">جارٍ التحميل…</p>
       ) : list.length ? (
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 pb-10">
-          {list.map((p) => <ProductCard key={p.id} p={p} />)}
-        </div>
+        !cat && !q && !age && !sort ? (
+          <div className="pb-10">
+            {list.some((p) => Number(p.price) === 0) && (
+              <section className="mt-8">
+                <h3 className="text-xl font-bold mb-3">🎁 الهدايا المجانية</h3>
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
+                  {list.filter((p) => Number(p.price) === 0).map((p) => <ProductCard key={p.id} p={p} />)}
+                </div>
+              </section>
+            )}
+            {cats.map((c) => {
+              const items = list.filter((p) => p.categories?.slug === c.slug && Number(p.price) > 0);
+              if (!items.length) return null;
+              return (
+                <section key={c.id} className="mt-8">
+                  <div className="flex items-center justify-between mb-3">
+                    <h3 className="text-xl font-bold">{c.name}</h3>
+                    <button type="button" className="chip" onClick={() => setCat(c.slug)}>عرض الكل ({items.length})</button>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
+                    {items.map((p) => <ProductCard key={p.id} p={p} />)}
+                  </div>
+                </section>
+              );
+            })}
+            {list.some((p) => !p.categories?.slug) && (
+              <section className="mt-8">
+                <h3 className="text-xl font-bold mb-3">منتجات أخرى</h3>
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
+                  {list.filter((p) => !p.categories?.slug).map((p) => <ProductCard key={p.id} p={p} />)}
+                </div>
+              </section>
+            )}
+          </div>
+        ) : (
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 pb-10">
+            {list.map((p) => <ProductCard key={p.id} p={p} />)}
+          </div>
+        )
       ) : (
         <Empty title="لا توجد منتجات بعد" sub="نجهّز منتجاتنا الآن. ستظهر هنا فور نشرها." />
       )}

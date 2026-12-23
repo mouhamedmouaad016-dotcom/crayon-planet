@@ -16,7 +16,7 @@ const TRILOGY_IDS = [
 export default async function Home() {
   const supabase = supabaseServer();
   const [{ data: products }, { data: categories }, { data: featured }, { data: trilogyRaw }] = await Promise.all([
-    supabase.from('products').select('*, categories(name)').eq('published', true).order('created_at', { ascending: false }).limit(8),
+    supabase.from('products').select('*, categories(name, slug)').eq('published', true).order('created_at', { ascending: false }),
     supabase.from('categories').select('*').order('sort'),
     supabase.from('products').select('*, categories(name)').eq('published', true).eq('featured', true).limit(4),
     supabase.from('products').select('*, categories(name)').eq('published', true).in('id', TRILOGY_IDS),
@@ -86,20 +86,37 @@ const latestOnly = (products || []).filter((p) => !featuredIds.has(p.id) && !tri
       <section className="mt-10">
         <h2 className="mb-3">التصنيفات</h2>
         <div className="flex flex-wrap gap-2">
-          {(categories || []).map((c) => (
+          {(categories || []).filter((c) => (products || []).some((p) => p.categories?.slug === c.slug)).map((c) => (
             <Link key={c.id} href={`/shop?cat=${c.slug}`} className="chip">{c.name}</Link>
           ))}
         </div>
       </section>
 
-      {latestOnly.length > 0 && (
-        <section className="mt-10 mb-10">
-          <h2 className="mb-3">أحدث المنتجات</h2>
+      {(products || []).some((p) => Number(p.price) === 0) && (
+        <section className="mt-10">
+          <h2 className="mb-1">🎁 الهدايا المجانية</h2>
+          <p className="mb-3 text-sm opacity-80">جرّبي مجاناً أولاً، حمّلي مباشرة دون شراء.</p>
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
-            {latestOnly.map((p) => <ProductCard key={p.id} p={p} />)}
+            {(products || []).filter((p) => Number(p.price) === 0).map((p) => <ProductCard key={p.id} p={p} />)}
           </div>
         </section>
       )}
+      {(categories || []).map((c) => {
+        const items = (products || []).filter((p) => p.categories?.slug === c.slug && !trilogyIds.has(p.id) && Number(p.price) > 0);
+        if (!items.length) return null;
+        return (
+          <section key={c.id} className="mt-10">
+            <div className="flex items-center justify-between mb-3">
+              <h2>{c.name}</h2>
+              <Link href={`/shop?cat=${c.slug}`} className="chip">عرض الكل ({items.length})</Link>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
+              {items.slice(0, 8).map((p) => <ProductCard key={p.id} p={p} />)}
+            </div>
+          </section>
+        );
+      })}
+      <div className="mb-10" />
       {!products?.length && (
         <section className="mt-10 mb-10">
           <Empty title="لا توجد منتجات بعد" sub="نجهّز منتجاتنا الآن. ستظهر هنا فور نشرها من لوحة الإدارة." />
