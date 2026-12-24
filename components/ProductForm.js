@@ -43,6 +43,8 @@ export default function ProductForm({ product }) {
   const [published, setPublished] = useState(product?.published || false);
   const [featured, setFeatured] = useState(product?.featured || false);
   const [busy, setBusy] = useState(false);
+  const [uploading, setUploading] = useState(0);
+  const [uploadStatus, setUploadStatus] = useState('');
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -56,23 +58,48 @@ export default function ProductForm({ product }) {
   async function uploadImages(fileList) {
     const supabase = supabaseBrowser();
     const urls = [];
-    for (const file of fileList) {
-      const path = safeStorageKey(file.name);
-      const { error: upErr } = await supabase.storage.from('product-images').upload(path, file, { upsert: false });
-      if (upErr) { setError('تعذّر رفع إحدى الصور: ' + upErr.message); continue; }
-      const { data } = supabase.storage.from('product-images').getPublicUrl(path);
-      urls.push(data.publicUrl);
+    setError('');
+    setUploading((n) => n + 1);
+    setUploadStatus('جارٍ رفع الصور… انتظري حتى يكتمل الرفع قبل الحفظ.');
+    try {
+      for (const file of fileList) {
+        const path = safeStorageKey(file.name);
+        const { error: upErr } = await supabase.storage.from('product-images').upload(path, file, { upsert: false });
+        if (upErr) { setError('تعذّر رفع إحدى الصور: ' + upErr.message); continue; }
+        const { data } = supabase.storage.from('product-images').getPublicUrl(path);
+        urls.push(data.publicUrl);
+      }
+      setImages((prev) => [...prev, ...urls]);
+      if (urls.length) setUploadStatus('تم رفع الصور. اضغطي «حفظ» لتثبيتها في المنتج.');
+    } catch (err) {
+      setError('تعذّر رفع الصور: ' + (err?.message || err));
+    } finally {
+      setUploading((n) => Math.max(0, n - 1));
     }
-    setImages((prev) => [...prev, ...urls]);
   }
 
   async function uploadFile(file) {
     const supabase = supabaseBrowser();
     const path = safeStorageKey(file.name);
-    const { error: upErr } = await supabase.storage.from('product-files').upload(path, file, { upsert: false });
-    if (upErr) { setError('تعذّر رفع الملف: ' + upErr.message); return; }
-    setFilePath(path);
-    setFileName(file.name);
+    setError('');
+    setUploading((n) => n + 1);
+    setUploadStatus(`جارٍ رفع «${file.name}»… انتظري حتى يكتمل الرفع قبل الحفظ.`);
+    try {
+      const { error: upErr } = await supabase.storage.from('product-files').upload(path, file, { upsert: false });
+      if (upErr) {
+        setUploadStatus('');
+        setError('تعذّر رفع ملف التسليم ولم يُحفظ المنتج به: ' + upErr.message);
+        return;
+      }
+      setFilePath(path);
+      setFileName(file.name);
+      setUploadStatus(`تم رفع «${file.name}» بنجاح. اضغطي «حفظ» الآن لتثبيته في المنتج.`);
+    } catch (err) {
+      setUploadStatus('');
+      setError('تعذّر رفع ملف التسليم ولم يُحفظ المنتج به: ' + (err?.message || err));
+    } finally {
+      setUploading((n) => Math.max(0, n - 1));
+    }
   }
 
   function removeImage(i) {
@@ -82,6 +109,7 @@ export default function ProductForm({ product }) {
   async function save(e) {
     e.preventDefault();
     setError('');
+    if (uploading > 0) { setError('الرفع لم يكتمل بعد. انتظري ظهور «تم الرفع» ثم اضغطي حفظ.'); return; }
     if (published && !filePath) { setError('أرفق ملف المنتج قبل النشر.'); return; }
     setBusy(true);
     const body = {
@@ -102,14 +130,19 @@ export default function ProductForm({ product }) {
     };
     const supabase = supabaseBrowser();
     let dbErr;
+    let savedRows;
     if (product?.id) {
-      ({ error: dbErr } = await supabase.from('products').update(body).eq('id', product.id));
+      ({ data: savedRows, error: dbErr } = await supabase.from('products').update(body).eq('id', product.id).select('id'));
     } else {
       body.slug = slugify(name);
-      ({ error: dbErr } = await supabase.from('products').insert(body));
+      ({ data: savedRows, error: dbErr } = await supabase.from('products').insert(body).select('id'));
     }
     setBusy(false);
     if (dbErr) { setError('تعذّر الحفظ: ' + dbErr.message); return; }
+    if (!savedRows?.length) {
+      setError('لم يُحفظ أي تغيير في قاعدة البيانات. تحققي من تسجيل دخولك كمسؤولة ثم حاولي مجدداً.');
+      return;
+    }
     router.push('/admin/products');
     router.refresh();
   }
@@ -167,8 +200,9 @@ export default function ProductForm({ product }) {
       </div>
 
       <label className="label">ملف المنتج (PDF/ZIP) — يُخزَّن في مساحة خاصة غير عامة</label>
-      <input className="field" type="file" onChange={(e) => e.target.files[0] && uploadFile(e.target.files[0])} />
-      <p className="text-sm text-gray-500 mt-1">{fileName || 'لم يُرفق ملف'}</p>
+      <input className="field" type="file" disabled={uploading > 0} onChange={(e) => e.target.files[0] && uploadFile(e.target.files[0])} />
+      <p className="text-sm text-gray-500 mt-1">الملف المثبت حالياً: {fileName || 'لم يُرفق ملف'}</p>
+      {uploadStatus && <p role="status" className="text-sm font-bold mt-1">{uploadStatus}</p>}
 
       <label className="flex items-center gap-2 mt-4 font-bold">
         <input type="checkbox" checked={published} onChange={(e) => setPublished(e.target.checked)} />
@@ -179,9 +213,9 @@ export default function ProductForm({ product }) {
         منتج مميز (يظهر في قسم "المنتجات المميزة")
       </label>
 
-      {error && <p className="text-red-600 text-sm mt-2">{error}</p>}
+      {error && <p role="alert" className="text-red-600 text-sm font-bold mt-2">{error}</p>}
       <div className="flex gap-2 mt-4">
-        <button className="btn btn-yellow" disabled={busy}>{busy ? 'جارٍ الحفظ…' : 'حفظ'}</button>
+        <button className="btn btn-yellow" disabled={busy || uploading > 0}>{uploading > 0 ? 'جارٍ الرفع… انتظري' : busy ? 'جارٍ الحفظ…' : 'حفظ'}</button>
         <button type="button" className="btn btn-ghost" onClick={() => router.push('/admin/products')}>إلغاء</button>
       </div>
     </form>
